@@ -33,7 +33,7 @@ class Block : public std::enable_shared_from_this<Block> {
   friend BlockIterator;
 
 private:
-  std::vector<uint8_t> data;
+  std::vector<uint8_t> data; // 字节数组
   std::vector<uint16_t> offsets;
   size_t capacity;
 

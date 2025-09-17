@@ -439,6 +439,8 @@ TEST(MemTableTest, ItersPredicate_Base) {
   EXPECT_EQ(prefix_begin_iter->second, "value2");
   ++prefix_begin_iter;
   EXPECT_EQ(prefix_begin_iter->second, "value3");
+  ++prefix_begin_iter;
+  EXPECT_TRUE(prefix_begin_iter.is_end());
 
   // 测试范围匹配
   auto range = std::make_pair("l", "n"); // [l, n)

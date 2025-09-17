@@ -21,7 +21,7 @@ BlockIterator::BlockIterator(std::shared_ptr<Block> b, const std::string &key,
   if (key_idx_ops.has_value()) {
     current_index = key_idx_ops.value();
   } else {
-    current_index = block->offsets.size();
+    current_index = block->offsets.size(); // 在该 block 中找不到该 key
   }
 }
 
@@ -42,6 +42,8 @@ BlockIterator &BlockIterator::operator++() {
     auto prev_offset = block->get_offset_at(prev_idx);
     auto prev_entry = block->get_entry_at(prev_offset);
 
+    // 若不开启事务，不会连续出现多个key
+    // 直接 ++current_index 即可
     ++current_index;
 
     // 跳过相同的key

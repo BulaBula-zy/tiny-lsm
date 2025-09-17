@@ -1,5 +1,5 @@
-#include "../../include/lsm/level_iterator.h"
 #include "../../include/lsm/engine.h"
+#include "../../include/lsm/lsm_iterator.h"
 #include "../../include/sst/concact_iterator.h"
 #include "../../include/sst/sst.h"
 #include <memory>
@@ -8,8 +8,8 @@
 
 // TODO: 需要进行单元测试
 namespace tiny_lsm {
-Level_Iterator::Level_Iterator(std::shared_ptr<LSMEngine> engine,
-                               uint64_t max_tranc_id)
+LSMIterator::LSMIterator(std::shared_ptr<LSMEngine> engine,
+                         uint64_t max_tranc_id)
     : engine_(engine), max_tranc_id_(max_tranc_id), rlock_(engine_->ssts_mtx) {
   // 成员变量获取sst读锁
 
@@ -72,7 +72,7 @@ Level_Iterator::Level_Iterator(std::shared_ptr<LSMEngine> engine,
   }
 }
 
-std::pair<size_t, std::string> Level_Iterator::get_min_key_idx() const {
+std::pair<size_t, std::string> LSMIterator::get_min_key_idx() const {
   size_t min_idx = 0;
   std::string min_key = "";
   for (size_t i = 0; i < iter_vec.size(); ++i) {
@@ -100,7 +100,7 @@ std::pair<size_t, std::string> Level_Iterator::get_min_key_idx() const {
   return std::make_pair(min_idx, min_key);
 }
 
-void Level_Iterator::skip_key(const std::string &key) {
+void LSMIterator::skip_key(const std::string &key) {
   for (size_t i = 0; i < iter_vec.size(); ++i) {
     while ((*iter_vec[i]).is_valid() && (**iter_vec[i]).first == key) {
       // 如果找到当前key, 则跳过这个key
@@ -109,16 +109,16 @@ void Level_Iterator::skip_key(const std::string &key) {
   }
 }
 
-void Level_Iterator::update_current() const {
+void LSMIterator::update_current() const {
   if (!(*iter_vec[cur_idx_]).is_valid()) {
-    throw std::runtime_error("Level_Iterator is invalid");
+    throw std::runtime_error("LSMIterator is invalid");
   }
   // Ensure cached_value points to the correct value_type
   auto cur_kv = *(*iter_vec[cur_idx_]);
   cached_value = std::make_optional<value_type>(cur_kv.first, cur_kv.second);
 }
 
-BaseIterator &Level_Iterator::operator++() {
+BaseIterator &LSMIterator::operator++() {
   // 先跳过和当前 key 相同的部分
   skip_key(cached_value->first);
 
@@ -140,7 +140,7 @@ BaseIterator &Level_Iterator::operator++() {
   return *this;
 }
 
-bool Level_Iterator::operator==(const BaseIterator &other) const {
+bool LSMIterator::operator==(const BaseIterator &other) const {
   if (other.get_type() != IteratorType::LevelIterator) {
     return false;
   }
@@ -154,24 +154,24 @@ bool Level_Iterator::operator==(const BaseIterator &other) const {
   return false;
 }
 
-bool Level_Iterator::operator!=(const BaseIterator &other) const {
+bool LSMIterator::operator!=(const BaseIterator &other) const {
   return !(*this == other);
 }
 
-BaseIterator::value_type Level_Iterator::operator*() const {
+BaseIterator::value_type LSMIterator::operator*() const {
   if (!cached_value.has_value()) {
-    throw std::runtime_error("Level_Iterator is invalid");
+    throw std::runtime_error("LSMIterator is invalid");
   }
   return *cached_value;
 }
 
-IteratorType Level_Iterator::get_type() const {
+IteratorType LSMIterator::get_type() const {
   return IteratorType::LevelIterator;
 }
 
-uint64_t Level_Iterator::get_tranc_id() const { return max_tranc_id_; }
+uint64_t LSMIterator::get_tranc_id() const { return max_tranc_id_; }
 
-bool Level_Iterator::is_end() const {
+bool LSMIterator::is_end() const {
   for (auto &iter : iter_vec) {
     if ((*iter).is_valid()) {
       return false;
@@ -180,9 +180,9 @@ bool Level_Iterator::is_end() const {
   return true;
 }
 
-bool Level_Iterator::is_valid() const { return !is_end(); }
+bool LSMIterator::is_valid() const { return !is_end(); }
 
-BaseIterator::pointer Level_Iterator::operator->() const {
+BaseIterator::pointer LSMIterator::operator->() const {
   update_current();
   return &(*cached_value);
 }

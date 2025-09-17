@@ -107,7 +107,7 @@ private:
   std::string first_key;
   std::string last_key;
   std::vector<BlockMeta> meta_entries;
-  std::vector<uint8_t> data;
+  std::vector<uint8_t> data; // 该 SST 的 raw data 字节数组
   size_t block_size;
   std::shared_ptr<BloomFilter> bloom_filter;
   uint64_t min_tranc_id_ = UINT64_MAX;

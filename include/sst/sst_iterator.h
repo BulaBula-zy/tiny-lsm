@@ -17,6 +17,7 @@ sst_iters_monotony_predicate(std::shared_ptr<SST> sst, uint64_t tranc_id,
                              std::function<int(const std::string &)> predicate);
 
 class SstIterator : public BaseIterator {
+  // ? 这个函数不应该放到 SST 里吗？成为 SST 的成员函数
   friend std::optional<std::pair<SstIterator, SstIterator>>
   sst_iters_monotony_predicate(
       std::shared_ptr<SST> sst, uint64_t tranc_id,

@@ -120,7 +120,8 @@ std::shared_ptr<Block> SST::read_block(size_t block_idx) {
 
   // 读取block数据
   auto block_data = file.read_to_slice(meta.offset, block_size);
-  auto block_res = Block::decode(block_data, true);
+  auto block_res =
+      Block::decode(block_data, true); // 在这里检验 block raw 的 hash
 
   // 更新缓存
   if (block_cache != nullptr) {
@@ -138,6 +139,7 @@ size_t SST::find_block_idx(const std::string &key) {
   }
 
   // 二分查找
+  // 拿着 BlockMeta 二分查找，key 属于哪一个 block
   size_t left = 0;
   size_t right = meta_entries.size();
 
@@ -150,7 +152,7 @@ size_t SST::find_block_idx(const std::string &key) {
     } else if (key > meta.last_key) {
       left = mid + 1;
     } else {
-      return mid;
+      return mid; // key 属于这个 block
     }
   }
 
@@ -233,6 +235,7 @@ void SSTBuilder::add(const std::string &key, const std::string &value,
   min_tranc_id_ = std::min(min_tranc_id_, tranc_id);
 
   bool force_write = key == last_key;
+  // ? 为什么
   // 连续出现相同的 key 必须位于 同一个 block 中
 
   if (block.add_entry(key, value, tranc_id, force_write)) {
@@ -250,6 +253,7 @@ void SSTBuilder::add(const std::string &key, const std::string &value,
 
 size_t SSTBuilder::estimated_size() const { return data.size(); }
 
+// 将当前 block 进行编码追加到 raw data 中，并更新 meta_entries
 void SSTBuilder::finish_block() {
   auto old_block = std::move(this->block);
   auto encoded_block = old_block.encode();
@@ -257,9 +261,10 @@ void SSTBuilder::finish_block() {
   meta_entries.emplace_back(data.size(), first_key, last_key);
 
   // 计算block的哈希值
-  auto block_hash = static_cast<uint32_t>(std::hash<std::string_view>{}(
-      std::string_view(reinterpret_cast<const char *>(encoded_block.data()),
-                       encoded_block.size())));
+  auto block_hash =
+      static_cast<uint32_t>(std::hash<std::string_view>{}(std::string_view(
+          reinterpret_cast<const char *>(encoded_block.data()),
+          encoded_block.size()))); // * 在这里算出每个 block 的 hash 4B
 
   // 预分配空间并添加数据
   data.reserve(data.size() + encoded_block.size() +

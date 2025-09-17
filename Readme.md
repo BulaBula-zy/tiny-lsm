@@ -51,7 +51,7 @@ Here is a simple example demonstrating how to use the LSM Tree for basic key-val
 
 ```cpp
 #include "../include/lsm/engine.h"
-#include "../include/lsm/level_iterator.h"
+#include "../include/lsm/lsm_iterator.h"
 #include <iostream>
 #include <string>
 

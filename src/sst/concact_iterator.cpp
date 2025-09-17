@@ -11,6 +11,8 @@ ConcactIterator::ConcactIterator(std::vector<std::shared_ptr<SST>> ssts,
   }
 }
 
+// 对 L0 的遍历好像不能用这个迭代器吧
+// - L0 的遍历不用这个，用 HeapIterator（见 full_l0_l1_compact
 BaseIterator &ConcactIterator::operator++() {
   ++cur_iter;
 

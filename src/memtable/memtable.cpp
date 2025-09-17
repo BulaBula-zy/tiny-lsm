@@ -96,7 +96,8 @@ SkipListIterator MemTable::get(const std::string &key, uint64_t tranc_id) {
   spdlog::trace("MemTable--get({}) called", key);
 
   // 先获取当前活跃表的锁
-  std::shared_lock<std::shared_mutex> slock1(cur_mtx);
+  std::shared_lock<std::shared_mutex> slock1(
+      cur_mtx); // ! 这个就是 cpp 里的读锁
   auto cur_res = cur_get_(key, tranc_id);
   if (cur_res.is_valid()) {
     return cur_res;
@@ -264,6 +265,7 @@ MemTable::flush_last(SSTBuilder &builder, std::string &sst_path, size_t sst_id,
 
       return nullptr;
     }
+    // ? 为什么要把 current_table 加入到 fronzen_table
     // 将当前表加入到frozen_tables头部
     frozen_tables.push_front(current_table);
     frozen_bytes += current_table->get_size();
@@ -329,6 +331,7 @@ HeapIterator MemTable::begin(uint64_t tranc_id) {
   std::shared_lock<std::shared_mutex> slock2(frozen_mtx);
   std::vector<SearchItem> item_vec;
 
+  // * 先从 current_table 中取出 item（table_idx 为 0）
   for (auto iter = current_table->begin(); iter != current_table->end();
        ++iter) {
     if (tranc_id != 0 && iter.get_tranc_id() > tranc_id) {
@@ -338,6 +341,7 @@ HeapIterator MemTable::begin(uint64_t tranc_id) {
                           iter.get_tranc_id());
   }
 
+  // * 再从所有 frozen_table 中取出 item
   int table_idx = 1;
   for (auto ft = frozen_tables.begin(); ft != frozen_tables.end(); ft++) {
     auto table = *ft;
@@ -345,12 +349,16 @@ HeapIterator MemTable::begin(uint64_t tranc_id) {
       if (tranc_id != 0 && iter.get_tranc_id() > tranc_id) {
         continue;
       }
+      // * table_idx 越小越新
       item_vec.emplace_back(iter.get_key(), iter.get_value(), table_idx, 0,
                             iter.get_tranc_id());
     }
     table_idx++;
   }
 
+  // * 用所有 item 构造 HeapIterator（aka. minHeap）会自动去重和排序
+  // * 之后就可以通过 HeapIterator.operator++ 遍历 MemTable 中现有的元素（key
+  // 从小到大）
   return HeapIterator(item_vec, tranc_id);
 }
 
@@ -369,6 +377,7 @@ HeapIterator MemTable::iters_preffix(const std::string &preffix,
   std::shared_lock<std::shared_mutex> slock2(frozen_mtx);
   std::vector<SearchItem> item_vec;
 
+  // 将 current_table 中具有 preffix 前缀的所有元素依次加入 item_vec
   for (auto iter = current_table->begin_preffix(preffix);
        iter != current_table->end_preffix(preffix); ++iter) {
     if (tranc_id != 0 && iter.get_tranc_id() > tranc_id) {
@@ -376,6 +385,10 @@ HeapIterator MemTable::iters_preffix(const std::string &preffix,
       continue;
     }
     if (!item_vec.empty() && item_vec.back().key_ == iter.get_key()) {
+      // ? 为什么会在 current_table 中出现两个 key 相同的元素？
+      // ? 如果开启了 MVCC，current_table 中会有多个相同 key 但 tranc_id
+      // 不同的元素。因此可以添加此逻辑来提前剔除不必要的 item
+      //
       // 如果key相同，则只保留最新的事务修改的记录即可
       // 且这个记录既然已经存在于item_vec中，则其肯定满足了事务的可见性判断
       continue;
@@ -386,6 +399,7 @@ HeapIterator MemTable::iters_preffix(const std::string &preffix,
     spdlog::trace("MemTable--iters_preffix(): get range from curent table");
   }
 
+  // 将所有 fronzen_table 中具有 preffix 前缀的所有元素依次加入 item_vec
   int table_idx = 1;
   for (auto ft = frozen_tables.begin(); ft != frozen_tables.end(); ft++) {
     auto table = *ft;
@@ -396,6 +410,7 @@ HeapIterator MemTable::iters_preffix(const std::string &preffix,
         continue;
       }
       if (!item_vec.empty() && item_vec.back().key_ == iter.get_key()) {
+        // ? 同上
         // 如果key相同，则只保留最新的事务修改的记录即可
         // 且这个记录既然已经存在于item_vec中，则其肯定满足了事务的可见性判断
         continue;
@@ -409,6 +424,8 @@ HeapIterator MemTable::iters_preffix(const std::string &preffix,
     table_idx++;
   }
 
+  // 此时 minHeap 中有 MemTable 中所有具有 preffix
+  // 前缀的元素，并且会自动进行去重和排序
   return HeapIterator(item_vec, tranc_id);
 }
 

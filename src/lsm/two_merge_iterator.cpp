@@ -25,6 +25,11 @@ bool TwoMergeIterator::choose_it_a() {
   return (**it_a).first < (**it_b).first; // 比较 key
 }
 
+// a 比 b 新
+// a 可能是 MemTable 或者 Li（而 b 是 Lj，i < j）
+// - a: MemTable [1,10], [2,8], [12,20] -> it should be [1,20]
+// - b/a: L0 [1,10], [5,12] -> it_b should be [1,12] 这里的 1 就该被 skip
+// -   b: L1 [1,8], [9,13], [13,22] -> it should be [1,22] 这里的 1 也应该被 skip
 void TwoMergeIterator::skip_it_b() {
   if (!it_a->is_end() && !it_b->is_end() && (**it_a).first == (**it_b).first) {
     ++(*it_b);
@@ -43,6 +48,9 @@ void TwoMergeIterator::skip_by_tranc_id() {
   }
 }
 
+// ! 太精彩了！！！有点儿像 mergeSort
+// ! 这个函数可以让我们把 a/b 两个 it 中的所有元素，进行去重并按 key 从小到大的顺序遍历
+// ! 注意：a/b 两个 it 中的所有元素不可能存在相同的 key，请务必想清楚这一点!
 BaseIterator &TwoMergeIterator::operator++() {
   if (choose_a) {
     ++(*it_a);

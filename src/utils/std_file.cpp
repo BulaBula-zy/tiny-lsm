@@ -38,6 +38,7 @@ size_t StdFile::size() {
   return file_.tellg();
 }
 
+// ? cpp 读写文件还有什么方法？性能对比
 std::vector<uint8_t> StdFile::read(size_t offset, size_t length) {
   std::vector<uint8_t> buf(length);
   file_.seekg(offset, std::ios::beg);

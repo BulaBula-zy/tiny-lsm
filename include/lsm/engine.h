@@ -15,7 +15,7 @@
 
 namespace tiny_lsm {
 
-class Level_Iterator;
+class LSMIterator;
 
 class LSMEngine : public std::enable_shared_from_this<LSMEngine> {
 public:
@@ -61,8 +61,8 @@ public:
   lsm_iters_monotony_predicate(
       uint64_t tranc_id, std::function<int(const std::string &)> predicate);
 
-  Level_Iterator begin(uint64_t tranc_id);
-  Level_Iterator end();
+  LSMIterator begin(uint64_t tranc_id);
+  LSMIterator end();
 
   static size_t get_sst_size(size_t level);
 
@@ -99,7 +99,6 @@ public:
   void remove(const std::string &key);
   void remove_batch(const std::vector<std::string> &keys);
 
-  using LSMIterator = Level_Iterator;
   LSMIterator begin(uint64_t tranc_id);
   LSMIterator end();
   std::optional<std::pair<TwoMergeIterator, TwoMergeIterator>>

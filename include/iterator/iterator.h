@@ -82,10 +82,13 @@ private:
   void update_current() const;
 
 private:
+  // * greater -> minHeap, less -> maxHeap
+  // * 越小优先级越高
   std::priority_queue<SearchItem, std::vector<SearchItem>,
                       std::greater<SearchItem>>
       items;
-  mutable std::shared_ptr<value_type> current; // 用于存储当前元素
+  mutable std::shared_ptr<value_type>
+      current; // 用于存储当前元素（以支持实现返回 * value_type 的裸指针）
   uint64_t max_tranc_id_ = 0;
 };
 } // namespace tiny_lsm

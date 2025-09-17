@@ -2,7 +2,7 @@
 #include "../../include/config/config.h"
 #include "../../include/consts.h"
 #include "../../include/logger/logger.h"
-#include "../../include/lsm/level_iterator.h"
+#include "../../include/lsm/lsm_iterator.h"
 #include "../../include/sst/concact_iterator.h"
 #include "../../include/sst/sst.h"
 #include "../../include/sst/sst_iterator.h"
@@ -74,7 +74,7 @@ LSMEngine::LSMEngine(std::string path) : data_dir(path) {
       // 加载SST文件, 初始化时需要加写锁
       std::unique_lock<std::shared_mutex> lock(ssts_mtx); // 写锁
 
-      next_sst_id = std::max(sst_id, next_sst_id);    // 记录目前最大的 sst_id
+      next_sst_id = std::max(sst_id, next_sst_id); // 记录目前最大的 sst_id
       cur_max_level = std::max(level, cur_max_level); // 记录目前最大的 level
       std::string sst_path = get_sst_path(sst_id, level);
       auto sst = SST::open(sst_id, FileObj::open(sst_path, false), block_cache);
@@ -83,6 +83,10 @@ LSMEngine::LSMEngine(std::string path) : data_dir(path) {
                    sst_path);
       ssts[sst_id] = sst;
 
+      // 这里每一层的 id 似乎不会有序
+      // - L0: 必须得有序，id 大的更新
+      // - Li: id 表示新旧吗？就算不表示，也需要对该层 sst
+      // 有一个排序，才能进行二分啊 下面排序了
       level_sst_ids[level].push_back(sst_id);
     }
 
@@ -91,6 +95,7 @@ LSMEngine::LSMEngine(std::string path) : data_dir(path) {
     for (auto &[level, sst_id_list] : level_sst_ids) {
       std::sort(sst_id_list.begin(), sst_id_list.end());
       if (level == 0) {
+        // ? 如何做到的 id 小 kv 更小
         // 其他 level 的 sst 都是没有重叠的, 且 id 小的表示 key
         // 排序在前面的部分, 不需要 reverse
         std::reverse(sst_id_list.begin(), sst_id_list.end());
@@ -128,7 +133,7 @@ LSMEngine::get(const std::string &key, uint64_t tranc_id) {
   std::shared_lock<std::shared_mutex> rlock(ssts_mtx); // 读锁
 
   for (auto &sst_id : level_sst_ids[0]) {
-    //  中的 sst_id 是按从大到小的顺序排列,
+    // L0 中的 sst_id 是按从大到小的顺序排列,
     // sst_id 越大, 表示是越晚刷入的, 优先查询
     auto &sst = ssts[sst_id];
     auto sst_iterator = sst->get(key, tranc_id);
@@ -156,7 +161,8 @@ LSMEngine::get(const std::string &key, uint64_t tranc_id) {
 
   // 3. 其他level的sst中查询
   for (size_t level = 1; level <= cur_max_level; level++) {
-    std::deque<size_t> l_sst_ids = level_sst_ids[level];
+    std::deque<size_t> l_sst_ids =
+        level_sst_ids[level]; // 从小到大，较小 id 包含较小的 kv
     // 二分查询
     size_t left = 0;
     size_t right = l_sst_ids.size();
@@ -187,6 +193,8 @@ LSMEngine::get(const std::string &key, uint64_t tranc_id) {
             return std::nullopt;
           }
         } else {
+          // 因为这个 key 只可能在一个 sst 里，不可能两个 sst 拥有同一个 key
+          // 所以这个 sst 里找不到，那就是找不到。需要向下一层继续二分查找
           break;
         }
       } else if (sst->get_last_key() < key) {
@@ -446,6 +454,7 @@ void LSMEngine::clear() {
   }
 }
 
+// ? 没看懂
 uint64_t LSMEngine::flush() {
   if (memtable.get_total_size() == 0) {
     return 0;
@@ -453,6 +462,7 @@ uint64_t LSMEngine::flush() {
 
   std::unique_lock<std::shared_mutex> lock(ssts_mtx); // 写锁
 
+  // ? 为什么要在 MemTable->L0 前先让 L0->L1？？
   // 1. 先判断 l0 sst 是否数量超限需要concat到 l1
   if (level_sst_ids.find(0) != level_sst_ids.end() &&
       level_sst_ids[0].size() >=
@@ -494,6 +504,17 @@ std::string LSMEngine::get_sst_path(size_t sst_id, size_t target_level) {
   return ss.str();
 }
 
+// 拿到 MemTable 中满足 predicate 的所有元素，存入 item_vec
+// 拿到 L0 中满足 predicate 的所有元素，存入 item_vec
+// 拿到 Lx 中满足 predicate 的所有元素，存入 item_vec
+// 使用 item_vec 构造 minHeap aka. HeapIterator
+//
+// 具体这里是：
+// - MemTable -> HeapIterator_a
+// - L0/Lx -> HeapIterator_b
+// - TwoMergeIterator -> <HeapIterator_a, HeapIterator_b>
+//
+// NOTE: 这里其实也只需要返回一个 Iterator 即可，只是为了保持所有地方格式一致
 std::optional<std::pair<TwoMergeIterator, TwoMergeIterator>>
 LSMEngine::lsm_iters_monotony_predicate(
     uint64_t tranc_id, std::function<int(const std::string &)> predicate) {
@@ -529,7 +550,9 @@ LSMEngine::lsm_iters_monotony_predicate(
           // 且这个记录既然已经存在于item_vec中，则其肯定满足了事务的可见性判断
           continue;
         }
-        item_vec.emplace_back(it_begin.key(), it_begin.value(), -sst_id,
+        // FIXME: 这里有问题，L0 的 sst_id 需要取负，但是 Lx 不需要
+        auto id = sst_level == 0 ? -sst_id : sst_id;
+        item_vec.emplace_back(it_begin.key(), it_begin.value(), id,
                               sst_level, it_begin.get_tranc_id());
       }
     }
@@ -559,16 +582,19 @@ LSMEngine::lsm_iters_monotony_predicate(
   }
 }
 
-Level_Iterator LSMEngine::begin(uint64_t tranc_id) {
-  return Level_Iterator(shared_from_this(), tranc_id);
+LSMIterator LSMEngine::begin(uint64_t tranc_id) {
+  return LSMIterator(shared_from_this(), tranc_id);
 }
 
-Level_Iterator LSMEngine::end() { return Level_Iterator{}; }
+LSMIterator LSMEngine::end() { return LSMIterator{}; }
 
+// 将 src_level 的 sst 全体压缩到 src_level + 1
+//
+// ? 为什么这里是先从下到上压缩，而不是从上到下压缩啊？？？
 void LSMEngine::full_compact(size_t src_level) {
-  // 将 src_level 的 sst 全体压缩到 src_level + 1
-
   // 递归地判断下一级 level 是否需要 full compact
+  // FIXME: 这里是不是少了终止条件啊？？？如果 src_level == cur_max_level
+  // 就该直接 return
   if (level_sst_ids[src_level + 1].size() >=
       TomlConfig::getInstance().getLsmSstLevelRatio()) {
     full_compact(src_level + 1);
@@ -592,8 +618,8 @@ void LSMEngine::full_compact(size_t src_level) {
   }
   // 完成 compact 后移除旧的sst记录
   for (auto &old_sst_id : old_level_id_x) {
-    ssts[old_sst_id]->del_sst();
-    ssts.erase(old_sst_id);
+    ssts[old_sst_id]->del_sst(); // 删除 SST 文件
+    ssts.erase(old_sst_id);      // 释放旧的 SST 对象
   }
   for (auto &old_sst_id : old_level_id_y) {
     ssts[old_sst_id]->del_sst();
@@ -618,6 +644,7 @@ void LSMEngine::full_compact(size_t src_level) {
                 src_level + 1);
 }
 
+// 将 L0，L1 合并成为新的 L1
 std::vector<std::shared_ptr<SST>>
 LSMEngine::full_l0_l1_compact(std::vector<size_t> &l0_ids,
                               std::vector<size_t> &l1_ids) {
@@ -649,6 +676,7 @@ LSMEngine::full_l0_l1_compact(std::vector<size_t> &l0_ids,
                            1);
 }
 
+// 将 Lx 和 Ly 合并到 Ly
 std::vector<std::shared_ptr<SST>>
 LSMEngine::full_common_compact(std::vector<size_t> &lx_ids,
                                std::vector<size_t> &ly_ids, size_t level_y) {
@@ -820,11 +848,11 @@ void LSM::flush_all() {
   }
 }
 
-LSM::LSMIterator LSM::begin(uint64_t tranc_id) {
+LSMIterator LSM::begin(uint64_t tranc_id) {
   return engine->begin(tranc_id);
 }
 
-LSM::LSMIterator LSM::end() { return engine->end(); }
+LSMIterator LSM::end() { return engine->end(); }
 
 std::optional<std::pair<TwoMergeIterator, TwoMergeIterator>>
 LSM::lsm_iters_monotony_predicate(

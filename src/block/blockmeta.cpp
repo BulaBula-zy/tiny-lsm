@@ -10,6 +10,8 @@ BlockMeta::BlockMeta(size_t offset, const std::string &first_key,
                      const std::string &last_key)
     : offset(offset), first_key(first_key), last_key(last_key) {}
 
+// @meta_entries 该 SST 的所有 BlockMeta
+// @metadata 将其编码保存到 metadata 字节数组中
 void BlockMeta::encode_meta_to_slice(std::vector<BlockMeta> &meta_entries,
                                      std::vector<uint8_t> &metadata) {
   // 1. 计算总大小：num_entries(32) + 所有entries的大小 + hash(32)

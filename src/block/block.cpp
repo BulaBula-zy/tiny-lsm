@@ -43,6 +43,7 @@ std::shared_ptr<Block> Block::decode(const std::vector<uint8_t> &encoded,
   auto block = std::make_shared<Block>();
 
   // 1. 安全性检查
+  // ? 可能 block 不包含元素吗？此时 encoded 就是 2B
   if (encoded.size() < sizeof(uint16_t)) {
     throw std::runtime_error("Encoded data too small");
   }
@@ -66,6 +67,7 @@ std::shared_ptr<Block> Block::decode(const std::vector<uint8_t> &encoded,
   memcpy(&num_elements, encoded.data() + num_elements_pos, sizeof(uint16_t));
 
   // 3. 验证数据大小
+  // 验证 encoded.size 至少要有 offset+extra 这么长
   size_t required_size = sizeof(uint16_t) + num_elements * sizeof(uint16_t);
   if (encoded.size() < required_size) {
     throw std::runtime_error("Invalid encoded data size");
@@ -81,8 +83,13 @@ std::shared_ptr<Block> Block::decode(const std::vector<uint8_t> &encoded,
          num_elements * sizeof(uint16_t));
 
   // 6. 复制数据段
-  block->data.reserve(offsets_section_start); // 优化内存分配
-  block->data.assign(encoded.begin(), encoded.begin() + offsets_section_start);
+  // block->data.reserve(offsets_section_start); // 优化内存分配
+  // block->data.assign(encoded.begin(), encoded.begin() +
+  // offsets_section_start);
+  block->data.resize(offsets_section_start);
+  memcpy(block->data.data(), encoded.data(),
+         offsets_section_start *
+             sizeof(uint8_t)); // * 用 memcpy 比用 assign 效率更高
 
   return block;
 }
@@ -111,9 +118,11 @@ size_t Block::get_offset_at(size_t idx) const {
 
 bool Block::add_entry(const std::string &key, const std::string &value,
                       uint64_t tranc_id, bool force_write) {
+  // force_write=true 意味着就算 add 就会满也要写
   if (!force_write &&
       (cur_size() + key.size() + value.size() + 3 * sizeof(uint16_t) +
-           sizeof(uint64_t) >
+           sizeof(uint64_t) > // 这里算上 hash 应该是 16+32=48B 吧（还有一个
+                              // tranc_id
        capacity) &&
       !offsets.empty()) {
     return false;
@@ -263,8 +272,11 @@ std::optional<std::string> Block::get_value_binary(const std::string &key,
   return get_value_at(offsets[*idx]);
 }
 
+// * 获取某个 key 的索引，aka. 其在 offset 中的下标，aka. 是该 block
+// 里的第几个元素
 std::optional<size_t> Block::get_idx_binary(const std::string &key,
                                             uint64_t tranc_id) {
+  // 不开启事务，这里不会出现两个相同的 key
   if (offsets.empty()) {
     return std::nullopt;
   }
@@ -372,6 +384,7 @@ Block::Entry Block::get_entry_at(size_t offset) const {
 size_t Block::size() const { return offsets.size(); }
 
 size_t Block::cur_size() const {
+  // ? 这里应该是 uint16_t+uint32_t 吧，hash 是 4B
   return data.size() + offsets.size() * sizeof(uint16_t) + sizeof(uint16_t);
 }
 

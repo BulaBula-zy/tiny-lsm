@@ -1,10 +1,16 @@
 #include "../../include/iterator/iterator.h"
+#include <memory>
 #include <tuple>
 #include <vector>
 
 namespace tiny_lsm {
 
 // *************************** SearchItem ***************************
+// 谁更小，谁放堆顶（minHeap）
+// 先按 key 从小到大，再按 id 从小到大
+// 这里有个 BUT/FIXME
+// - MemTable 里用 HeapIterator，MemTable_Id 越小越新
+// - L0 里用 HeapIterator，SST_Id 越大越新，所以传入的时候会取负
 bool operator<(const SearchItem &a, const SearchItem &b) {
   if (a.key_ != b.key_) {
     return a.key_ < b.key_;
@@ -39,6 +45,7 @@ bool operator==(const SearchItem &a, const SearchItem &b) {
 HeapIterator::HeapIterator(std::vector<SearchItem> item_vec,
                            uint64_t max_tranc_id)
     : max_tranc_id_(max_tranc_id) {
+  // 构建 minHeap
   for (auto &item : item_vec) {
 
     items.push(item);
@@ -57,8 +64,10 @@ HeapIterator::HeapIterator(std::vector<SearchItem> item_vec,
       }
     }
   }
+  // * 此时 minHeap 中 top 元素一定合法（即当前未被删除）
 }
 
+// TODO: 返回裸指针会不会不安全呀？HeapIterator 的生命周期是啥？
 HeapIterator::pointer HeapIterator::operator->() const {
   update_current();
   return current.get();
@@ -70,6 +79,8 @@ HeapIterator::value_type HeapIterator::operator*() const {
 
 BaseIterator &HeapIterator::operator++() {
   if (items.empty()) {
+    // * 返回一个空的 heap 其实就等于返回了一个 end iterator（调用 operator!=
+    // 时返回 true）
     return *this; // 处理空队列情况
   }
 
@@ -110,6 +121,7 @@ bool HeapIterator::operator==(const BaseIterator &other) const {
   if (items.empty() || other2.items.empty()) {
     return false;
   }
+  // * 两个 iterator 是否相等，只需要看 top 位置（已合法）元素是否相等
   return items.top().key_ == other2.items.top().key_ &&
          items.top().value_ == other2.items.top().value_;
 }

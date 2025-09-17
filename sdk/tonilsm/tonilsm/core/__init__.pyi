@@ -17,7 +17,7 @@ class TwoMergeIterator:
     def __next__(self) -> Tuple[bytes, bytes]:
         ...
 
-class Level_Iterator:
+class LSMIterator:
 
     def __iter__(self) -> Iterator[Tuple[bytes, bytes]]:
         ...
@@ -68,10 +68,10 @@ class LSM:
         ...
 
     # 迭代器
-    def begin(self, tranc_id: int) -> Level_Iterator:
+    def begin(self, tranc_id: int) -> LSMIterator:
         ...
 
-    def end(self) -> Level_Iterator:
+    def end(self) -> LSMIterator:
         ...
 
     # 事务管理

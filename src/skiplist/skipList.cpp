@@ -75,6 +75,8 @@ void SkipList::put(const std::string &key, const std::string &value,
   std::vector<std::shared_ptr<SkipListNode>> update(max_level, nullptr);
 
   // 先创建一个新节点
+  // FIXME: 根本没必要先确定一个概率上的 max=new_level，再按概率来决定更新到
+  // to=[1, new_level] 中的第几层 这样的话，浪费了空间来存空指针 forward_[to+1:]
   int new_level = std::max(random_level(), current_level);
   auto new_node =
       std::make_shared<SkipListNode>(key, value, new_level, tranc_id);
@@ -93,7 +95,7 @@ void SkipList::put(const std::string &key, const std::string &value,
     update[i] = current;
   }
 
-  // 移动到最底层
+  // 移动到最底层的后继
   current = current->forward_[0];
 
   if (current && current->key_ == key && current->tranc_id_ == tranc_id) {
@@ -137,12 +139,15 @@ void SkipList::put(const std::string &key, const std::string &value,
     }
 
     if (need_update) {
+      // * update[i] 不可能为 nullptr，哪怕 new_level > current_level
+      // * update[i] 可能是 head, 但不会是 nullptr
       new_node->forward_[i] = update[i]->forward_[i]; // 可能为nullptr
       if (new_node->forward_[i]) {
-        new_node->forward_[i]->set_backward(i, new_node);
+        new_node->forward_[i]->set_backward(
+            i, new_node); // 设置后继节点的 backward 指针
       }
       update[i]->forward_[i] = new_node;
-      new_node->set_backward(i, update[i]);
+      new_node->set_backward(i, update[i]); // 设置新节点的 backward 指针
     } else {
       // 如果不更新当前层，之后更高的层级都不更新
       break;
@@ -164,7 +169,7 @@ SkipListIterator SkipList::get(const std::string &key, uint64_t tranc_id) {
       current = current->forward_[i];
     }
   }
-  // 移动到最底层
+  // 移动到最底层的后继
   current = current->forward_[0];
   if (tranc_id == 0) {
     // 如果没有开启事务，直接比较key即可
@@ -282,6 +287,8 @@ SkipListIterator SkipList::end() {
 
 // 找到前缀的起始位置
 // 返回第一个前缀匹配或者大于前缀的迭代器
+// * 所有拥有 preffix 的 key 一定都 >= preffix
+// * preffix <= preffix*
 SkipListIterator SkipList::begin_preffix(const std::string &preffix) {
   // std::shared_lock<std::shared_mutex> slock(rw_mutex);
   spdlog::trace("SkipList--begin_preffix('{}') called", preffix);
@@ -293,8 +300,12 @@ SkipListIterator SkipList::begin_preffix(const std::string &preffix) {
       current = current->forward_[i];
     }
   }
+  // * 此时 current 是最后一个小于 preffix 的节点
+  // * current->forward_[0] 是第一个大于等于 preffix 的节点
   // 移动到最底层
-  current = current->forward_[0];
+  current =
+      current->forward_[0]; // * 这里一定是 0 层，其他层可能不是第一个大于等于
+                            // preffx 的节点
 
   if (current && current->key_ == preffix) {
     spdlog::trace("SkipList--begin_preffix('{}'): first match at '{}'", preffix,
@@ -368,11 +379,11 @@ SkipList::iters_monotony_predicate(
         current = forward_i;
         break;
       } else if (direction < 0) {
-        // 下一个位置不满足谓词, 且方向错误(位于目标区间右侧)
+        // 下一个位置不满足谓词, 且方向错误(位于目标区间右侧，向左/下移动)
         // 需要尝试更小的步长(层级)
         break;
       } else {
-        // 下一个位置不满足谓词, 但方向正确(位于目标区间左侧)
+        // 下一个位置不满足谓词, 但方向正确(位于目标区间左侧，继续向右移动)
         current = forward_i;
       }
     }
@@ -391,6 +402,7 @@ SkipList::iters_monotony_predicate(
   // current 已经满足谓词, 但有可能中途跳过了节点, 需要前向检查
   // 注意此时 不能直接从 current_level - 1 层开始,
   // 因为当前节点的层数不一定等于最大层数
+  // * 从 current2 往前找第一个满足谓词的节点
   for (int i = current->backward_.size() - 1; i >= 0; --i) {
     while (true) {
       if (current->backward_[i].lock() == nullptr ||
@@ -400,11 +412,11 @@ SkipList::iters_monotony_predicate(
       }
       auto direction = predicate(current->backward_[i].lock()->key_);
       if (direction == 0) {
-        // 前一个位置满足谓词, 继续判断
+        // 前一个位置满足谓词, 继续判断（在当前层中，继续向左移动，找左端点）
         current = current->backward_[i].lock();
         continue;
       } else if (direction > 0) {
-        // 前一个位置不满足谓词
+        // 前一个位置不满足谓词（向右/下移动，找左端点）
         // 需要尝试更小的步长(层级)
         break;
       } else {

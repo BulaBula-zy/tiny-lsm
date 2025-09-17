@@ -9,7 +9,7 @@ namespace tiny_lsm {
 class ConcactIterator : public BaseIterator {
 private:
   SstIterator cur_iter;
-  size_t cur_idx; // 不是真实的sst_id, 而是在需要连接的sst数组中的索引
+  size_t cur_idx; // 不是真实的sst_id, 而是在需要连接的sst数组中的索引 ? 没看懂
   std::vector<std::shared_ptr<SST>> ssts;
   uint64_t max_tranc_id_;
 

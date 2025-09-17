@@ -19,8 +19,20 @@ std::optional<std::pair<SstIterator, SstIterator>> sst_iters_monotony_predicate(
     auto block = sst->read_block(block_idx);
 
     BlockMeta &meta_i = sst->meta_entries[block_idx];
-    if (predicate(meta_i.first_key) < 0 || predicate(meta_i.last_key) > 0) {
+    // if (predicate(meta_i.first_key) < 0 || predicate(meta_i.last_key) > 0) {
+    //
+    // FIXME: 有点儿问题
+    // * 已经有人提出 issue 了 https://github.com/Vanilla-Beauty/tiny-lsm/issues/37
+    //
+    // (predicate(meta_i.first_key) < 0
+    // - 区间在 first_key 左侧，但左侧已经找过了，所以需要 break
+    // predicate(meta_i.last_key) > 0
+    // - 区间在 last_key 右侧，需要在下一个 block 中继续找
+    if (predicate(meta_i.first_key) < 0) {
       break;
+    }
+    if (predicate(meta_i.last_key) > 0) {
+      continue;
     }
 
     auto result_i = block->get_monotony_predicate_iters(tranc_id, predicate);
@@ -87,6 +99,8 @@ void SstIterator::seek(const std::string &key) {
   try {
     m_block_idx = m_sst->find_block_idx(key);
     if (m_block_idx == -1 || m_block_idx >= m_sst->num_blocks()) {
+      // * key 在 SST 之外
+      // * Eg. SST: [b, e], key: a or y
       // 置为 end
       // TODO: 这个边界情况需要添加单元测试
       m_block_it = nullptr;
@@ -135,8 +149,9 @@ BaseIterator &SstIterator::operator++() {
     if (m_block_idx < m_sst->num_blocks()) {
       // 读取下一个block
       auto next_block = m_sst->read_block(m_block_idx);
-      BlockIterator new_blk_it(next_block, 0, max_tranc_id_);
-      (*m_block_it) = new_blk_it;
+      // BlockIterator new_blk_it(next_block, 0, max_tranc_id_);
+      // (*m_block_it) = new_blk_it;
+      m_block_it = std::make_shared<BlockIterator>(next_block, 0, max_tranc_id_);
     } else {
       // 没有下一个block
       m_block_it = nullptr;
@@ -196,6 +211,8 @@ void SstIterator::update_current() const {
   }
 }
 
+// * Only for L0
+// FIXME: 这里其实只需要返回一个 HeapIterator
 std::pair<HeapIterator, HeapIterator>
 SstIterator::merge_sst_iterator(std::vector<SstIterator> iter_vec,
                                 uint64_t tranc_id) {
